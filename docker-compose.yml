@@ -1,0 +1,53 @@
+version: "3.8"
+
+services:
+  postgres:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_USER: user
+      POSTGRES_PASSWORD: password
+      POSTGRES_DB: socialdb
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data # ← এটা add করুন
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data # ← এটা add করুন
+
+  ml-sidecar:
+    build: ./ml-sidecar
+    ports:
+      - "5000:5000"
+    environment:
+      PORT: 5000
+
+  api:
+    build: ./api
+    ports:
+      - "3000:3000"
+    environment:
+      DATABASE_URL: postgresql://user:password@postgres:5432/socialdb
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: supersecretkey
+      ML_SIDECAR_URL: http://ml-sidecar:5000
+      PORT: 3000
+    depends_on:
+      - postgres
+      - redis
+      - ml-sidecar
+
+  worker:
+    build: ./worker
+    environment:
+      REDIS_URL: redis://redis:6379
+    depends_on:
+      - redis
+
+volumes: # ← এই পুরো block টা একদম নিচে add করুন
+  postgres_data:
+  redis_data:

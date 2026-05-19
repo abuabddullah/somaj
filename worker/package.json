@@ -1,0 +1,13 @@
+{
+  "name": "somaj-worker",
+  "version": "1.0.0",
+  "description": "Minimal media processing worker",
+  "main": "worker.js",
+  "scripts": {
+    "start": "node worker.js"
+  },
+  "dependencies": {
+    "bullmq": "^4.15.0",
+    "dotenv": "^16.3.1"
+  }
+}

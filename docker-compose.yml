@@ -1,19 +1,98 @@
+networks:
+  somaj-network:
+    driver: bridge
+
 services:
-  postgres:
+  floci:
+    image: floci/floci:latest
+    ports:
+      - "4566:4566"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - floci_data:/app/data
+    environment:
+      FLOCI_STORAGE_MODE: hybrid
+      FLOCI_SERVICES_DOCKER_NETWORK: somaj-network
+    networks:
+      - somaj-network
+
+  floci-init:
+    image: amazon/aws-cli:latest
+    environment:
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+      AWS_DEFAULT_REGION: us-east-1
+    command: >
+      sh -c "
+        echo 'Waiting for Floci...' &&
+        sleep 8 &&
+        aws --endpoint-url=http://floci:4566 s3 mb s3://somaj-media --region us-east-1 &&
+        echo 'S3 bucket somaj-media ready!'
+      "
+    depends_on:
+      - floci
+    networks:
+      - somaj-network
+
+  postgres-write:
     image: postgres:15-alpine
     environment:
       POSTGRES_USER: user
       POSTGRES_PASSWORD: password
       POSTGRES_DB: socialdb
-    ports:
-      - "5432:5432"
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - postgres_write_data:/var/lib/postgresql/data
+      - ./postgres/primary-init.sh:/docker-entrypoint-initdb.d/init.sh
+    command: >
+      postgres
+        -c wal_level=replica
+        -c max_wal_senders=3
+        -c hot_standby=on
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U user -d socialdb"]
       interval: 5s
       timeout: 5s
-      retries: 5
+      retries: 10
+    networks:
+      - somaj-network
+
+  postgres-read-1:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_USER: user
+      POSTGRES_PASSWORD: password
+      POSTGRES_DB: socialdb
+    volumes:
+      - postgres_read1_data:/var/lib/postgresql/data
+    depends_on:
+      postgres-write:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U user -d socialdb"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - somaj-network
+
+  postgres-read-2:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_USER: user
+      POSTGRES_PASSWORD: password
+      POSTGRES_DB: socialdb
+    volumes:
+      - postgres_read2_data:/var/lib/postgresql/data
+    depends_on:
+      postgres-write:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U user -d socialdb"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - somaj-network
 
   redis:
     image: redis:7-alpine
@@ -26,42 +105,122 @@ services:
       interval: 5s
       timeout: 5s
       retries: 5
+    networks:
+      - somaj-network
 
   ml-sidecar:
     build: ./ml-sidecar
-    ports:
-      - "5000:5000"
     environment:
       PORT: 5000
+    networks:
+      - somaj-network
 
-  api:
+  api-write:
     build: ./api
-    ports:
-      - "3000:3000"
     environment:
-      DATABASE_URL: postgresql://user:password@postgres:5432/socialdb
+      DATABASE_URL: postgresql://user:password@postgres-write:5432/socialdb
       REDIS_URL: redis://redis:6379
       JWT_SECRET: supersecretkey
       ML_SIDECAR_URL: http://ml-sidecar:5000
+      S3_ENDPOINT: http://floci:4566
+      S3_BUCKET: somaj-media
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+      AWS_REGION: us-east-1
       PORT: 3000
     depends_on:
-      postgres:
+      postgres-write:
         condition: service_healthy
       redis:
         condition: service_healthy
       ml-sidecar:
         condition: service_started
+      floci:
+        condition: service_started
     restart: on-failure
+    networks:
+      - somaj-network
+
+  api-read-1:
+    build: ./api
+    environment:
+      DATABASE_URL: postgresql://user:password@postgres-read-1:5432/socialdb
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: supersecretkey
+      ML_SIDECAR_URL: http://ml-sidecar:5000
+      S3_ENDPOINT: http://floci:4566
+      S3_BUCKET: somaj-media
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+      AWS_REGION: us-east-1
+      SKIP_DB_INIT: "true"
+      PORT: 3000
+    depends_on:
+      postgres-read-1:
+        condition: service_started
+      redis:
+        condition: service_healthy
+    restart: on-failure
+    networks:
+      - somaj-network
+
+  api-read-2:
+    build: ./api
+    environment:
+      DATABASE_URL: postgresql://user:password@postgres-read-2:5432/socialdb
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: supersecretkey
+      ML_SIDECAR_URL: http://ml-sidecar:5000
+      S3_ENDPOINT: http://floci:4566
+      S3_BUCKET: somaj-media
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+      AWS_REGION: us-east-1
+      SKIP_DB_INIT: "true"
+      PORT: 3000
+    depends_on:
+      postgres-read-2:
+        condition: service_started
+      redis:
+        condition: service_healthy
+    restart: on-failure
+    networks:
+      - somaj-network
 
   worker:
     build: ./worker
     environment:
       REDIS_URL: redis://redis:6379
+      S3_ENDPOINT: http://floci:4566
+      S3_BUCKET: somaj-media
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+      AWS_REGION: us-east-1
     depends_on:
       redis:
         condition: service_healthy
+      floci:
+        condition: service_started
     restart: on-failure
+    networks:
+      - somaj-network
+
+  nginx:
+    image: nginx:alpine
+    ports:
+      - "80:80"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - api-write
+      - api-read-1
+      - api-read-2
+    networks:
+      - somaj-network
 
 volumes:
-  postgres_data:
+  postgres_write_data:
+  postgres_read1_data:
+  postgres_read2_data:
   redis_data:
+  floci_data:

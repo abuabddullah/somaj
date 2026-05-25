@@ -1,0 +1,13 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(Get-ChildItem -Path \"d:\\\\devops\\\\Hopenity\" -Recurse -Directory)",
+      "Bash(Select-Object -ExpandProperty FullName)",
+      "Bash(Sort-Object)",
+      "Bash(dir \"d:\\\\devops\\\\Hopenity\")",
+      "Bash(dir -Recurse \"d:\\\\devops\\\\Hopenity\" -Include \"*.md\")",
+      "Bash(dir \"d:\\\\devops\\\\Hopenity\\\\.kube\")",
+      "WebFetch(domain:floci.io)"
+    ]
+  }
+}

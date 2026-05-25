@@ -1,9 +1,10 @@
 const { Pool } = require('pg');
 
-const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+const writePool = new Pool({ connectionString: process.env.DATABASE_URL });
+const readPool = new Pool({ connectionString: process.env.DATABASE_URL });
 
 async function initDb() {
-  await pool.query(`
+  await writePool.query(`
     CREATE TABLE IF NOT EXISTS posts (
       id SERIAL PRIMARY KEY,
       content TEXT NOT NULL,
@@ -13,4 +14,4 @@ async function initDb() {
   `);
 }
 
-module.exports = { pool, initDb };
+module.exports = { writePool, readPool, initDb };
